@@ -1,13 +1,14 @@
 {
   "name": "wrekenfile-converter",
-  "version": "2.5.1",
-  "description": "Convert OpenAPI and Postman specs into Wrekenfiles, with chunking for vector database storage",
+  "version": "2.6.0",
+  "description": "Convert OpenAPI, Postman and GraphQL specs into Wrekenfiles, with chunking for vector database storage",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "bin": {
     "wrekenfile": "dist/v2/cli/cli-openapi-to-wrekenfile.js",
     "wrekenfile-v2": "dist/v2/cli/cli-openapi-v2-to-wrekenfile.js",
     "wrekenfile-postman": "dist/v2/cli/cli-postman-to-wrekenfile.js",
+    "wrekenfile-graphql": "dist/v2/cli/cli-graphql-to-wrekenfile.js",
     "wrekenfile-mini": "dist/v2/cli/cli-mini-wrekenfile-generator.js"
   },
   "scripts": {
@@ -28,6 +29,7 @@
     "openapi",
     "swagger",
     "postman",
+    "graphql",
     "api",
     "converter",
     "yaml",
@@ -96,6 +98,7 @@
     "vitest": "^4.1.1"
   },
   "dependencies": {
+    "graphql": "^16.15.0",
     "js-yaml": "^4.3.2"
   },
   "engines": {

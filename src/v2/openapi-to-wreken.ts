@@ -1,5 +1,5 @@
 // openapi-to-wrekenfile-v2.ts
-// Converts OpenAPI v3 specifications to Wrekenfile v2.1.0 format
+// Converts OpenAPI v3 specifications to Wrekenfile v2.2.0 format
 
 
 

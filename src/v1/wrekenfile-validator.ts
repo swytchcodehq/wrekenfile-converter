@@ -1,5 +1,12 @@
 import * as fs from 'fs';
 import * as yaml from 'js-yaml';
+import { Kind, parse, visit, type DocumentNode, type OperationDefinitionNode } from 'graphql';
+import {
+  EXECUTION_KINDS,
+  EXECUTION_KIND_GRAPHQL,
+  GRAPHQL_OPERATION_TYPES,
+  LOCATION_VARIABLE,
+} from '../v2/utils/constants';
 
 interface ValidationResult {
   isValid: boolean;
@@ -237,7 +244,7 @@ function validateVersion(data: WrekenfileStructure, result: ValidationResult): v
     return;
   }
 
-  // Check if version is in expected format (e.g., '1.2' or '2.1.0')
+  // Check if version is in expected format (e.g., '1.2' or '2.2.0')
   if (!/^\d+\.\d+(\.\d+)?$/.test(data.VERSION)) {
     result.warnings.push(`VERSION format '${data.VERSION}' may not be standard (expected format: X.Y or X.Y.Z)`);
   }
@@ -331,18 +338,26 @@ function validateInterface(interfaceData: any, interfaceName: string, result: Va
     return;
   }
 
-  // Required fields for interfaces (V2 uses SUMMARY/DESC and HTTP)
+  // Required fields for interfaces (V2 uses SUMMARY/DESC, and HTTP or, from 2.2.0, GRAPHQL)
   const hasDesc = 'DESC' in interfaceData || 'SUMMARY' in interfaceData;
   const hasHttp = 'HTTP' in interfaceData;
-  
+  const hasGraphql = 'GRAPHQL' in interfaceData;
+
   if (!hasDesc) {
     result.isValid = false;
     result.errors.push(`Interface '${interfaceName}' missing required field: DESC or SUMMARY`);
   }
-  if (!hasHttp) {
+  if (!hasHttp && !hasGraphql) {
     result.isValid = false;
-    result.errors.push(`Interface '${interfaceName}' missing required field: HTTP`);
+    result.errors.push(`Interface '${interfaceName}' missing required field: HTTP or GRAPHQL`);
   }
+  if (hasHttp && hasGraphql) {
+    result.isValid = false;
+    result.errors.push(`Interface '${interfaceName}' has both HTTP and GRAPHQL: a method uses one transport`);
+  }
+
+  // Validate EXECUTION.KIND, and that it matches the transport block
+  validateExecution(interfaceData, interfaceName, hasGraphql, result);
 
   // Validate DESC / SUMMARY
   if ('DESC' in interfaceData && typeof interfaceData.DESC !== 'string') {
@@ -368,6 +383,18 @@ function validateInterface(interfaceData: any, interfaceName: string, result: Va
   // Validate HTTP section
   if ('HTTP' in interfaceData) {
     validateHttpSection(interfaceData.HTTP, interfaceName, result);
+  }
+
+  // Validate GRAPHQL section (Wrekenfile 2.2.0), and that its variables match INPUTS
+  if (hasGraphql) {
+    validateGraphqlSection(interfaceData.GRAPHQL, interfaceName, interfaceData.INPUTS, result);
+  } else {
+    for (const [inputName, def] of inputEntries(interfaceData.INPUTS)) {
+      if (inputLocation(def) === LOCATION_VARIABLE) {
+        result.isValid = false;
+        result.errors.push(`Interface '${interfaceName}'.INPUTS '${inputName}' has LOCATION: variable, which only a GRAPHQL method can use`);
+      }
+    }
   }
 
   // Validate INPUTS
@@ -440,6 +467,127 @@ function validateHttpSection(httpData: any, interfaceName: string, result: Valid
     if (typeof httpData.BODYTYPE !== 'string') {
       result.isValid = false;
       result.errors.push(`Interface '${interfaceName}'.HTTP.BODYTYPE must be a string`);
+    }
+  }
+}
+
+function validateExecution(interfaceData: any, interfaceName: string, hasGraphql: boolean, result: ValidationResult): void {
+  const execution = interfaceData.EXECUTION;
+  if (execution === undefined) {
+    if (hasGraphql) {
+      // Without KIND, a runtime that predates 2.2.0 would treat the method as HTTP.
+      result.isValid = false;
+      result.errors.push(`Interface '${interfaceName}' has GRAPHQL but no EXECUTION.KIND: graphql`);
+    }
+    return;
+  }
+  if (typeof execution !== 'object' || execution === null || Array.isArray(execution)) {
+    result.isValid = false;
+    result.errors.push(`Interface '${interfaceName}'.EXECUTION must be an object`);
+    return;
+  }
+  const kind = execution.KIND;
+  if (kind !== undefined && !EXECUTION_KINDS.includes(kind)) {
+    result.isValid = false;
+    result.errors.push(`Interface '${interfaceName}'.EXECUTION.KIND must be one of: ${EXECUTION_KINDS.join(', ')}`);
+    return;
+  }
+  if (hasGraphql && kind !== EXECUTION_KIND_GRAPHQL) {
+    result.isValid = false;
+    result.errors.push(`Interface '${interfaceName}' has GRAPHQL, so EXECUTION.KIND must be graphql`);
+  }
+  if (!hasGraphql && kind === EXECUTION_KIND_GRAPHQL) {
+    result.isValid = false;
+    result.errors.push(`Interface '${interfaceName}' has EXECUTION.KIND: graphql but no GRAPHQL section`);
+  }
+}
+
+/** [name, definition] for each INPUTS entry, in either the V2 keyed form or the V1 `name:` form. */
+function inputEntries(inputs: any): Array<[string, any]> {
+  if (!Array.isArray(inputs)) return [];
+  const entries: Array<[string, any]> = [];
+  for (const input of inputs) {
+    if (!input || typeof input !== 'object') continue;
+    if (typeof input.name === 'string' && ('type' in input || 'TYPE' in input)) {
+      entries.push([input.name, input]);
+    } else {
+      const keys = Object.keys(input);
+      if (keys.length === 1) entries.push([keys[0], input[keys[0]]]);
+    }
+  }
+  return entries;
+}
+
+function inputLocation(def: any): string {
+  return String((def && typeof def === 'object' ? def.LOCATION ?? def.location : '') || '').toLowerCase();
+}
+
+function validateGraphqlSection(gql: any, interfaceName: string, inputs: any, result: ValidationResult): void {
+  const fail = (msg: string) => {
+    result.isValid = false;
+    result.errors.push(`Interface '${interfaceName}'.GRAPHQL ${msg}`);
+  };
+  if (typeof gql !== 'object' || gql === null || Array.isArray(gql)) {
+    fail('must be an object');
+    return;
+  }
+  for (const field of ['ENDPOINT', 'OPERATION', 'OPERATION_NAME', 'DOCUMENT']) {
+    if (!(field in gql)) fail(`missing required field: ${field}`);
+    else if (typeof gql[field] !== 'string' || !gql[field]) fail(`.${field} must be a non-empty string`);
+  }
+  if ('HEADERS' in gql && (typeof gql.HEADERS !== 'object' || gql.HEADERS === null || Array.isArray(gql.HEADERS))) {
+    fail('.HEADERS must be an object');
+  }
+  if (typeof gql.OPERATION === 'string' && !GRAPHQL_OPERATION_TYPES.includes(gql.OPERATION)) {
+    fail(gql.OPERATION === 'subscription'
+      ? '.OPERATION subscription is not supported yet'
+      : `.OPERATION must be one of: ${GRAPHQL_OPERATION_TYPES.join(', ')}`);
+  }
+  if (typeof gql.DOCUMENT !== 'string' || !gql.DOCUMENT) return;
+
+  let doc: DocumentNode;
+  try {
+    doc = parse(gql.DOCUMENT);
+  } catch (err: any) {
+    fail(`.DOCUMENT is not valid GraphQL: ${err.message}`);
+    return;
+  }
+
+  // The named operation must be in the document, with the declared type.
+  const operations = doc.definitions.filter((d): d is OperationDefinitionNode => d.kind === Kind.OPERATION_DEFINITION);
+  const op = operations.find((o) => o.name?.value === gql.OPERATION_NAME);
+  if (!op) {
+    fail(`.DOCUMENT has no operation named '${gql.OPERATION_NAME}'`);
+    return;
+  }
+  if (op.operation !== gql.OPERATION) {
+    fail(`.OPERATION is ${gql.OPERATION} but '${gql.OPERATION_NAME}' is a ${op.operation}`);
+  }
+
+  // Every fragment the document spreads must be defined in it.
+  const defined = new Set(doc.definitions.filter((d) => d.kind === Kind.FRAGMENT_DEFINITION).map((d: any) => d.name.value));
+  const missing = new Set<string>();
+  visit(doc, { FragmentSpread(node) { if (!defined.has(node.name.value)) missing.add(node.name.value); } });
+  for (const name of missing) fail(`.DOCUMENT spreads fragment '${name}', which it does not define`);
+
+  // The operation's variables and the method's INPUTS must be the same set.
+  const variables = new Set((op.variableDefinitions ?? []).map((v) => v.variable.name.value));
+  const declared = new Set<string>();
+  for (const [inputName, def] of inputEntries(inputs)) {
+    declared.add(inputName);
+    if (inputLocation(def) !== LOCATION_VARIABLE) {
+      result.isValid = false;
+      result.errors.push(`Interface '${interfaceName}'.INPUTS '${inputName}' must have LOCATION: variable in a GRAPHQL method`);
+    }
+    if (!variables.has(inputName)) {
+      result.isValid = false;
+      result.errors.push(`Interface '${interfaceName}'.INPUTS '${inputName}' is not a variable of operation '${gql.OPERATION_NAME}'`);
+    }
+  }
+  for (const variable of variables) {
+    if (!declared.has(variable)) {
+      result.isValid = false;
+      result.errors.push(`Interface '${interfaceName}' operation '${gql.OPERATION_NAME}' declares $${variable}, which is not in INPUTS`);
     }
   }
 }

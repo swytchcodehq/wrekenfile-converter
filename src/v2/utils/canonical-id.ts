@@ -196,24 +196,8 @@ function extractSubresource(remaining: string[], _verb: string): string | null {
 export function computeCanonicalId(libraryName: string, httpMethod: string, path: string): string {
   const normalized = normalizePath(path);
   const segments = pathSegmentsWithoutParams(normalized);
+  const namespace = normalizeNamespace(libraryName);
 
-  let clean = (libraryName || 'api').toLowerCase();
-  clean = clean.replace(/^(apis?_)?openapi_/, '');
-  clean = clean.replace(/[^a-z0-9_]/g, '_');
-  
-  let prev = '';
-  while (clean !== prev) {
-    prev = clean;
-    clean = clean.replace(/_(com|net|org|io|co|uk|us|eu|ai|app|dev|me|info|biz|local|api)(_|$)/g, '_');
-    clean = clean.replace(/^(api|com|net|org|io|co|uk|us|eu|ai|app|dev|me|info|biz|local)_/g, '');
-  }
-  
-  clean = clean.replace(/_+/g, '_');
-  clean = clean.replace(/^_|_$/g, '');
-  
-  const namespaceParts = clean.split('_');
-  const namespace = [...new Set(namespaceParts)].join('_') || 'api';
-  
   if (segments.length === 0) {
     return `${namespace}.resource.execute`;
   }
@@ -252,6 +236,92 @@ export function computeCanonicalId(libraryName: string, httpMethod: string, path
 
   // Sanitize to remove special characters. Only alphanumeric, dot, dash, and underscore are allowed.
   return rawId.replace(/[^a-zA-Z0-9.\-_]/g, '');
+}
+
+/**
+ * Namespace segment of a canonical ID, from a library name, spec title or host
+ * ("api.github.com" -> "github").
+ */
+export function normalizeNamespace(libraryName: string): string {
+  let clean = (libraryName || 'api').toLowerCase();
+  clean = clean.replace(/^(apis?_)?openapi_/, '');
+  clean = clean.replace(/[^a-z0-9_]/g, '_');
+  
+  let prev = '';
+  while (clean !== prev) {
+    prev = clean;
+    clean = clean.replace(/_(com|net|org|io|co|uk|us|eu|ai|app|dev|me|info|biz|local|api)(_|$)/g, '_');
+    clean = clean.replace(/^(api|com|net|org|io|co|uk|us|eu|ai|app|dev|me|info|biz|local)_/g, '');
+  }
+  
+  clean = clean.replace(/_+/g, '_');
+  clean = clean.replace(/^_|_$/g, '');
+  
+  const namespaceParts = clean.split('_');
+  return [...new Set(namespaceParts)].join('_') || 'api';
+}
+
+/**
+ * singularize, except that "-ses" drops only the "s" (licenses -> license,
+ * releases -> release) unless the word ends in -sses, -tuses or -iases
+ * (addresses, statuses, aliases). Used for GraphQL IDs only: changing
+ * singularize itself would rename existing HTTP methods.
+ */
+function singularizeNoun(word: string): string {
+  const lower = word.toLowerCase();
+  if (IRREGULAR_SINGULAR[lower]) return IRREGULAR_SINGULAR[lower];
+  if (lower.endsWith('ses') && !/(sses|tuses|iases)$/.test(lower)) return lower.slice(0, -1);
+  return singularize(lower);
+}
+
+/** Splits a camelCase or PascalCase identifier into lowercase words ("mergePullRequest" -> merge, pull, request). */
+function camelWords(identifier: string): string[] {
+  return identifier
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .split(/[\s_\-]+/)
+    .map((w) => w.toLowerCase())
+    .filter(Boolean);
+}
+
+/**
+ * Canonical ID for a GraphQL operation: <namespace>.<resource>.<action>.
+ *
+ * GraphQL has no path or HTTP verb, so the name of the operation carries both:
+ * - an operation that starts with a known verb uses it ("CreateIssue" -> issue.create,
+ *   "ListIssues" -> issue.list);
+ * - any other mutation reads as verb + noun ("MergePullRequest" -> pull_request.merge);
+ * - any other query is a read: list when it returns a list or a connection, otherwise
+ *   get ("Repository" -> repository.get, "Repositories" -> repository.list).
+ *
+ * The resource is snake_case so it stays lowercase, as resolveCanonicalIds requires.
+ */
+export function computeGraphQLCanonicalId(
+  libraryName: string,
+  operationType: 'query' | 'mutation',
+  operationName: string,
+  returnsList: boolean
+): string {
+  const namespace = normalizeNamespace(libraryName);
+  const words = camelWords(operationName);
+  let verb: string;
+  let nouns: string[];
+  if (words.length > 1 && STANDARD_VERBS.has(words[0])) {
+    verb = words[0];
+    nouns = words.slice(1);
+  } else if (operationType === 'mutation' && words.length > 1) {
+    verb = words[0];
+    nouns = words.slice(1);
+  } else {
+    verb = operationType === 'mutation' ? 'execute' : (returnsList ? 'list' : 'get');
+    nouns = words;
+  }
+  if (nouns.length > 0) {
+    nouns[nouns.length - 1] = singularizeNoun(nouns[nouns.length - 1]);
+  }
+  const resource = nouns.join('_').replace(/[^a-z0-9_]/g, '') || 'resource';
+  const action = verb.replace(/[^a-z0-9_]/g, '') || 'execute';
+  return `${namespace}.${resource}.${action}`;
 }
 
 
