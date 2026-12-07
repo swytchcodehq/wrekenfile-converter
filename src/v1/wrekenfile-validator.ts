@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as yaml from 'js-yaml';
-import { Kind, parse, visit, type DocumentNode, type OperationDefinitionNode } from 'graphql';
+import { Kind, parse, print, visit, type DocumentNode, type OperationDefinitionNode, type VariableDefinitionNode } from 'graphql';
 import {
   EXECUTION_KINDS,
   EXECUTION_KIND_GRAPHQL,
@@ -570,21 +570,39 @@ function validateGraphqlSection(gql: any, interfaceName: string, inputs: any, re
   visit(doc, { FragmentSpread(node) { if (!defined.has(node.name.value)) missing.add(node.name.value); } });
   for (const name of missing) fail(`.DOCUMENT spreads fragment '${name}', which it does not define`);
 
-  // The operation's variables and the method's INPUTS must be the same set.
-  const variables = new Set((op.variableDefinitions ?? []).map((v) => v.variable.name.value));
+  // The operation's variables and the method's INPUTS must match one to one,
+  // with REQUIRED and GRAPHQL_TYPE as the variable declares them.
+  const variables = new Map<string, VariableDefinitionNode>(
+    (op.variableDefinitions ?? []).map((v) => [v.variable.name.value, v])
+  );
   const declared = new Set<string>();
+  const inputError = (inputName: string, msg: string) => {
+    result.isValid = false;
+    result.errors.push(`Interface '${interfaceName}'.INPUTS '${inputName}' ${msg}`);
+  };
   for (const [inputName, def] of inputEntries(inputs)) {
+    if (declared.has(inputName)) inputError(inputName, 'is listed more than once');
     declared.add(inputName);
     if (inputLocation(def) !== LOCATION_VARIABLE) {
-      result.isValid = false;
-      result.errors.push(`Interface '${interfaceName}'.INPUTS '${inputName}' must have LOCATION: variable in a GRAPHQL method`);
+      inputError(inputName, 'must have LOCATION: variable in a GRAPHQL method');
     }
-    if (!variables.has(inputName)) {
-      result.isValid = false;
-      result.errors.push(`Interface '${interfaceName}'.INPUTS '${inputName}' is not a variable of operation '${gql.OPERATION_NAME}'`);
+    const variable = variables.get(inputName);
+    if (!variable) {
+      inputError(inputName, `is not a variable of operation '${gql.OPERATION_NAME}'`);
+      continue;
+    }
+    if (!def || typeof def !== 'object') continue;
+    const required = variable.type.kind === Kind.NON_NULL_TYPE && !variable.defaultValue;
+    const reqVal = def.REQUIRED ?? def.required ?? true;
+    if ((reqVal === true || reqVal === 'true') !== required) {
+      inputError(inputName, `must have REQUIRED: ${required}: $${inputName} is ${print(variable.type)}${variable.defaultValue ? ' with a default' : ''}`);
+    }
+    const graphqlType = def.GRAPHQL_TYPE;
+    if (graphqlType !== undefined && graphqlType !== print(variable.type)) {
+      inputError(inputName, `has GRAPHQL_TYPE ${graphqlType}, but $${inputName} is ${print(variable.type)}`);
     }
   }
-  for (const variable of variables) {
+  for (const variable of variables.keys()) {
     if (!declared.has(variable)) {
       result.isValid = false;
       result.errors.push(`Interface '${interfaceName}' operation '${gql.OPERATION_NAME}' declares $${variable}, which is not in INPUTS`);

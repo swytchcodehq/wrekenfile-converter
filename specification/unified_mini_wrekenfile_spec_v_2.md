@@ -127,7 +127,7 @@ GRAPHQL:
 - Send `DOCUMENT` as it is. Never insert values into it or rewrite it.
 - `RETURNS` describes the response's `data`. A response can have `errors` with
   HTTP 200, and can have both `data` and `errors` (a partial result); keep both.
-- Do not retry a `mutation` automatically after a timeout.
+- Do not retry a `mutation` automatically after a timeout or network error: it may already have run.
 
 ---
 

@@ -563,7 +563,7 @@ METHODS:
 2. Every variable the operation declares is an `INPUT` with `LOCATION: variable`, and every input of a `GRAPHQL` method is one of those variables. `REQUIRED` is true for a non-null variable without a default. `GRAPHQL_TYPE`, when present, is the variable's exact GraphQL type (`[ID!]!`, `DateTime`).
 3. The runtime sends one HTTP `POST` to `w_base_url` + `ENDPOINT` with the JSON body `{"query": DOCUMENT, "operationName": OPERATION_NAME, "variables": {...}}`. `variables` holds the caller's inputs, with `DEFAULT` values for the ones left out.
 4. The runtime sends `DOCUMENT` unchanged. Aliases, directives (`@include`, `@skip`) and fragments are part of it. It never builds a document by inserting values into `DOCUMENT`, and never sends a document for a method other than the method's own.
-5. `RETURNTYPE` describes the response's `data` object: one field per root field the operation selects, named by its alias when it has one.
+5. `RETURNTYPE` describes the response's `data` object: one field per root field the operation selects, named by its alias when it has one. A root field is `REQUIRED` only when it is non-null and selected at least once without `@skip` or `@include`. Nested objects use the schema's `STRUCTS`: a response object holds only the fields `DOCUMENT` selects, under their aliases, and a `REQUIRED` field in it is non-null when it is selected.
 6. An HTTP 200 is not success by itself. The runtime tells apart:
    - a transport error: a non-2xx HTTP status;
    - an execution error: `errors` with no `data` (or `data: null`);

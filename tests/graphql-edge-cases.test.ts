@@ -20,7 +20,7 @@ import {
 } from 'graphql';
 import { generateWrekenfile, loadGraphQLSchema } from '../src/v2/graphql-to-wrekenfile';
 import { validateWrekenfile } from '../src/v1/wrekenfile-validator';
-import { defaultOf, hasDefault, literalValue, stripExecutableDescriptions } from '../src/v2/utils/graphql-utils';
+import { defaultOf, documentForSending, hasDefault, literalValue } from '../src/v2/utils/graphql-utils';
 import { MAX_GENERATED_SELECTION_LENGTH } from '../src/v2/utils/constants';
 
 const FIXTURES_DIR = path.join(__dirname, 'fixtures');
@@ -103,7 +103,7 @@ describe('graphql-utils: the same values on graphql 16 and 17', () => {
 
   it.runIf(GRAPHQL_17)('strips graphql 17 descriptions from operations, variables and fragments', () => {
     const doc = parse('"Op" query A("Var" $x: Int) { a(n: $x) } "Frag" fragment F on Query { a }');
-    const printed = JSON.stringify(stripExecutableDescriptions(doc));
+    const printed = JSON.stringify(documentForSending(doc));
     expect(printed).not.toContain('"Op"');
     expect(printed).not.toContain('"Var"');
     expect(printed).not.toContain('"Frag"');
@@ -382,5 +382,128 @@ query Lookup("The global ID" $id: ID!) { node(id: $id) { id } }`;
     expect(input(method, 'id').DESC).toBe('The global ID');
     // A server on graphql 16 cannot parse descriptions in an executable document.
     expect(method.GRAPHQL.DOCUMENT).toBe('query Lookup($id: ID!) {\n  node(id: $id) {\n    id\n  }\n}');
+  });
+});
+
+describe('GraphQL review fixes', () => {
+  const SDL = `
+    scalar BigInt
+    scalar constructor
+    input Filter { ids: [Int], note: String }
+    type Query {
+      ping: String!
+      user(id: ID!): User
+      big(n: BigInt): Int
+      odd: constructor
+      list(xs: [Int]): [Int]
+      find(filter: Filter): [Int]
+    }
+    type User { id: ID!, name: String! }
+    type Mutation { save(text: String!): String! }
+  `;
+
+  it('keeps a document whose block string has --- and tab lines', () => {
+    const operations = 'mutation Save { save(text: """first\n---\n\tlast  \n...""") }';
+    const doc = convert(SDL, { operations }).METHODS['graphql.save.execute'].GRAPHQL.DOCUMENT;
+    const value = (parse(doc).definitions[0] as any).selectionSet.selections[0].arguments[0].value;
+    expect(value.value).toBe('first\n---\n\tlast  \n...');
+  });
+
+  it('keeps null in a default', () => {
+    const method = convert(SDL, { operations: 'query L($xs: [Int] = [null, 7]) { list(xs: $xs) }' }).METHODS['graphql.l.list'];
+    expect(input(method, 'xs').DEFAULT).toEqual([null, 7]);
+    const find = convert(SDL, { operations: 'query F($f: Filter = {note: null}) { find(filter: $f) }' }).METHODS['graphql.f.list'];
+    expect(input(find, 'f').DEFAULT).toEqual({ note: null });
+  });
+
+  it('leaves out a default a JSON number cannot carry exactly', () => {
+    const method = convert(SDL, { operations: 'query B($n: BigInt = 9007199254740993) { big(n: $n) }' }).METHODS['graphql.b.get'];
+    expect(input(method, 'n')).toMatchObject({ REQUIRED: false });
+    expect(input(method, 'n').DEFAULT).toBeUndefined();
+  });
+
+  it('treats a scalar named like an Object property as a custom scalar', () => {
+    const wf = convert(SDL);
+    expect(struct(wf, 'Odd_Data', 'odd')).toMatchObject({ TYPE: 'ANY', FORMAT: 'constructor' });
+  });
+
+  it('converts a non-federation field named _service', () => {
+    const wf = convert('type Query { _service: String }');
+    expect(Object.keys(wf.METHODS)).toEqual(['graphql.service.get']);
+  });
+
+  it('describes __schema and __type selected by a supplied operation', () => {
+    const operations = 'query Inspect { __schema { queryType { name } } t: __type(name: "User") { name } }';
+    const wf = convert(SDL, { operations });
+    expect(wf.STRUCTS.Inspect_Data.map((f: any) => [f.name, f.TYPE, f.REQUIRED])).toEqual([
+      ['__schema', 'STRUCT(__Schema)', true], ['t', 'STRUCT(__Type)', false],
+    ]);
+    expect(wf.STRUCTS.__Schema).toBeDefined();
+    expect(wf.STRUCTS.__Type).toBeDefined();
+  });
+
+  it('makes a root field optional when every selection of it is under @skip or @include', () => {
+    const operations = `
+      query Check($omit: Boolean!) {
+        ping @skip(if: $omit)
+        always: ping @include(if: true)
+        u: user(id: "1") { id }
+        ...F @include(if: $omit)
+        ...F
+      }
+      fragment F on Query { again: ping }`;
+    const fields = convert(SDL, { operations }).STRUCTS.Check_Data;
+    expect(fields.map((f: any) => [f.name, f.REQUIRED])).toEqual([
+      ['ping', false], ['always', true], ['u', false], ['again', true],
+    ]);
+  });
+
+  it('gives an underscore-only operation name a summary', () => {
+    expect(convert(SDL, { operations: 'query _ { ping }' }).METHODS['graphql.resource.get'].SUMMARY).toBe('Query _');
+  });
+});
+
+describe('GraphQL validator: INPUTS match the variables', () => {
+  function wrekenfileWith(inputs: string): string {
+    return `VERSION: 2.2.0
+DEFAULTS:
+  w_base_url: https://api.example.com
+METHODS:
+  example.user.get:
+    SUMMARY: Get user
+    GRAPHQL:
+      ENDPOINT: /graphql
+      OPERATION: query
+      OPERATION_NAME: U
+      DOCUMENT: 'query U($id: ID!, $n: Int = 1) { user(id: $id) { id } }'
+    EXECUTION:
+      KIND: graphql
+      MODE: sync
+    INPUTS:
+${inputs}
+    RETURNS:
+      - RETURNTYPE: ANY
+        RETURNVAR: data
+        STATUS: 200
+STRUCTS: {}
+`;
+  }
+  const id = (required: string, type = 'ID!') =>
+    `      - id: {TYPE: STRING, REQUIRED: ${required}, LOCATION: variable, GRAPHQL_TYPE: "${type}"}`;
+  const n = '      - n: {TYPE: INT, REQUIRED: false, LOCATION: variable, GRAPHQL_TYPE: Int}';
+
+  it('accepts inputs that match', () => {
+    const result = validateYaml(wrekenfileWith([id('true'), n].join('\n')));
+    expect(result.errors).toEqual([]);
+  });
+
+  it.each([
+    ['REQUIRED that does not match', [id('false'), n], /'id' must have REQUIRED: true: \$id is ID!/],
+    ['a GRAPHQL_TYPE that does not match', [id('true', 'Int'), n], /'id' has GRAPHQL_TYPE Int, but \$id is ID!/],
+    ['a variable listed twice', [id('true'), id('true'), n], /'id' is listed more than once/],
+  ])('rejects %s', (_label, lines, message) => {
+    const result = validateYaml(wrekenfileWith(lines.join('\n')));
+    expect(result.isValid).toBe(false);
+    expect(result.errors.join('\n')).toMatch(message);
   });
 });

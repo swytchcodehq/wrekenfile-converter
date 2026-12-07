@@ -93,18 +93,36 @@ export function literalValue(node: ValueNode, type?: GraphQLInputType): unknown 
   }
 }
 
+/**
+ * Whether a default holds an integer that a JSON number cannot carry exactly
+ * (past Number.MAX_SAFE_INTEGER, e.g. a BigInt scalar). Such a default is left
+ * out: the server then applies the declared one, digit for digit.
+ */
+export function hasUnsafeInteger(value: unknown): boolean {
+  if (typeof value === 'number') return Number.isInteger(value) && !Number.isSafeInteger(value);
+  if (Array.isArray(value)) return value.some(hasUnsafeInteger);
+  if (value !== null && typeof value === 'object') return Object.values(value).some(hasUnsafeInteger);
+  return false;
+}
+
 /** The description of an operation, variable or fragment node (graphql 17 only), or undefined. */
 export function nodeDescription(node: object): string | undefined {
   const description = (node as { description?: { value?: string } }).description;
   return typeof description?.value === 'string' && description.value.trim() ? description.value.trim() : undefined;
 }
 
-/** The document without descriptions on operations, variables and fragments. */
-export function stripExecutableDescriptions(doc: DocumentNode): DocumentNode {
+/**
+ * The document as it is sent: without descriptions on operations, variables
+ * and fragments, and with block strings ('"""') printed as escaped strings of
+ * the same value, so that the document has no string content spread over
+ * lines that YAML clean-up could change.
+ */
+export function documentForSending(doc: DocumentNode): DocumentNode {
   const strip = (node: object) => ('description' in node ? { ...node, description: undefined } : undefined);
   return visit(doc, {
     OperationDefinition: strip,
     VariableDefinition: strip,
     FragmentDefinition: strip,
+    StringValue: (node) => (node.block ? { ...node, block: false } : undefined),
   });
 }

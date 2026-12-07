@@ -52,9 +52,10 @@ export function generateGraphQLSummary(
   description: string | undefined,
   generatedFrom?: { name: string; description?: string | null }
 ): string {
+  const kind = operationType === 'mutation' ? 'Mutation' : 'Query';
   if (description) return firstSentence(description);
-  if (!generatedFrom) return humanizeName(operationName);
+  if (!generatedFrom) return humanizeName(operationName) || `${kind} ${operationName}`;
   if (generatedFrom.description) return firstSentence(generatedFrom.description);
-  return `${operationType === 'mutation' ? 'Mutation' : 'Query'} ${generatedFrom.name}`;
+  return `${kind} ${generatedFrom.name}`;
 }
 

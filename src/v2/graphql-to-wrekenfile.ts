@@ -18,7 +18,6 @@ import {
   isEnumType,
   isInputObjectType,
   isInterfaceType,
-  isIntrospectionType,
   isLeafType,
   isListType,
   isNonNullType,
@@ -29,9 +28,12 @@ import {
   parse,
   print,
   separateOperations,
+  SchemaMetaFieldDef,
   typeFromAST,
+  TypeMetaFieldDef,
   validate,
   validateSchema,
+  type DirectiveNode,
   type DocumentNode,
   type FragmentDefinitionNode,
   type GraphQLField,
@@ -61,7 +63,7 @@ import { resolveCanonicalIds, computeGraphQLCanonicalId, type MethodCanonicalInp
 import { filterStructsByUsage } from './utils/struct-utils';
 import { computeConversionStats, type ConversionStats } from './utils/conversion-stats';
 import { generateGraphQLSummary } from './utils/summary-utils';
-import { defaultOf, hasDefault, literalValue, nodeDescription, stripExecutableDescriptions } from './utils/graphql-utils';
+import { defaultOf, documentForSending, hasDefault, hasUnsafeInteger, literalValue, nodeDescription } from './utils/graphql-utils';
 
 /** How the API expects its credential. Becomes HEADERS, DEFAULTS and SECURITY. */
 export type GraphQLAuth =
@@ -91,6 +93,8 @@ type AnyField = GraphQLField<unknown, unknown>;
 interface RootField {
   responseKey: string;
   fieldName: string;
+  /** Selected under @skip or @include, so it may be missing from `data`. */
+  conditional: boolean;
 }
 
 /** One operation ready to become a method. */
@@ -111,19 +115,26 @@ interface PreparedOperation {
 const CONVERTER = 'graphql-to-wrekenfile';
 
 /** Wrekenfile primitive for each built-in GraphQL scalar. Custom scalars are ANY, with FORMAT naming the scalar. */
-const BUILT_IN_SCALARS: Record<string, string> = {
-  ID: 'STRING',
-  String: 'STRING',
-  Int: 'INT',
-  Float: 'FLOAT',
-  Boolean: 'BOOL',
-};
+const BUILT_IN_SCALARS = new Map<string, string>([
+  ['ID', 'STRING'],
+  ['String', 'STRING'],
+  ['Int', 'INT'],
+  ['Float', 'FLOAT'],
+  ['Boolean', 'BOOL'],
+]);
 
 /**
- * Root fields of Apollo Federation that only a federation router calls, with
- * entity representations: no method is generated for them.
+ * Whether a Query field is one of Apollo Federation's router fields, which
+ * only a federation router calls: `_service: _Service!` and
+ * `_entities(representations: [_Any!]!): [_Entity]!`. No method is generated
+ * for them. A field that only shares the name is converted as usual.
  */
-const FEDERATION_ROOT_FIELDS = new Set(['_service', '_entities']);
+function isFederationRouterField(field: AnyField): boolean {
+  const returns = getNamedType(field.type).name;
+  if (field.name === '_service') return returns === '_Service';
+  if (field.name === '_entities') return returns === '_Entity' && field.args.some((a) => a.name === 'representations');
+  return false;
+}
 
 /** A struct with no fields still needs one, so that it can be referenced. */
 const PLACEHOLDER_FIELDS = (): any[] => [{ name: 'value', TYPE: 'ANY', REQUIRED: false }];
@@ -201,7 +212,7 @@ function buildOrThrow(build: () => GraphQLSchema, failure: string): GraphQLSchem
 function wrekenType(type: GraphQLType): string {
   if (isNonNullType(type)) return wrekenType(type.ofType);
   if (isListType(type)) return `[]${wrekenType(type.ofType)}`;
-  if (isScalarType(type)) return BUILT_IN_SCALARS[type.name] ?? 'ANY';
+  if (isScalarType(type)) return BUILT_IN_SCALARS.get(type.name) ?? 'ANY';
   if (isEnumType(type)) return 'STRING';
   return `STRUCT(${(type as GraphQLNamedType).name})`;
 }
@@ -211,7 +222,7 @@ function applyTypeDetails(target: any, type: GraphQLType): void {
   const named = getNamedType(type);
   if (isEnumType(named)) {
     target.ENUM = named.getValues().map((v) => v.name);
-  } else if (isScalarType(named) && !(named.name in BUILT_IN_SCALARS)) {
+  } else if (isScalarType(named) && !BUILT_IN_SCALARS.has(named.name)) {
     target.FORMAT = named.name;
   }
 }
@@ -225,7 +236,8 @@ function describedField(name: string, type: GraphQLType, required: boolean, desc
 }
 
 /**
- * STRUCTS for every object, interface, union and input object type. Unused
+ * STRUCTS for every object, interface, union and input object type, the
+ * introspection types included (an operation may select `__schema`). Unused
  * ones are pruned later by filterStructsByUsage.
  *
  * Interfaces and unions follow the OpenAPI converter's composition structs:
@@ -235,7 +247,6 @@ function describedField(name: string, type: GraphQLType, required: boolean, desc
 function extractStructs(schema: GraphQLSchema): Record<string, any[]> {
   const structs: Record<string, any[]> = {};
   for (const type of Object.values(schema.getTypeMap())) {
-    if (isIntrospectionType(type)) continue;
     let fields: any[];
     if (isObjectType(type) || isInterfaceType(type)) {
       fields = isInterfaceType(type)
@@ -262,7 +273,7 @@ function extractStructs(schema: GraphQLSchema): Record<string, any[]> {
           : f.description;
         const field = describedField(f.name, f.type, isNonNullType(f.type) && !hasDefault(f), comment, f.deprecationReason != null);
         const value = defaultOf(f);
-        if (value !== undefined) field.DEFAULT = value;
+        if (value !== undefined && !hasUnsafeInteger(value)) field.DEFAULT = value;
         fields.push(field);
       }
     } else {
@@ -434,7 +445,7 @@ function generateOperations(schema: GraphQLSchema, maxDepth: number, covered: Se
     if (!root) continue;
     for (const field of Object.values<AnyField>(root.getFields())) {
       if (field.name.startsWith('__') || covered.has(`${opType}.${field.name}`)) continue;
-      if (opType === 'query' && FEDERATION_ROOT_FIELDS.has(field.name)) continue;
+      if (opType === 'query' && isFederationRouterField(field)) continue;
       const base = toPascalCase(field.name);
       let name = takenNames.has(base) ? `${base}${opType === 'mutation' ? 'Mutation' : 'Query'}` : base;
       for (let n = 2; takenNames.has(name); n++) name = `${base}${n}`;
@@ -477,26 +488,49 @@ function rootTypeFor(schema: GraphQLSchema, opType: string): GraphQLObjectType |
   return undefined;
 }
 
+/** Whether @skip or @include can leave a selection out (a literal that keeps it does not). */
+function isConditional(directives: readonly DirectiveNode[] | undefined): boolean {
+  return (directives ?? []).some((d) => {
+    if (d.name.value !== 'skip' && d.name.value !== 'include') return false;
+    const arg = d.arguments?.find((a) => a.name.value === 'if')?.value;
+    const keeps = d.name.value === 'include';
+    return !(arg?.kind === Kind.BOOLEAN && arg.value === keeps);
+  });
+}
+
 /** Root fields a selection set selects, through inline fragments and fragment spreads. */
 function rootFields(
   selectionSet: SelectionSetNode,
   fragments: Record<string, FragmentDefinitionNode>,
-  seen: Set<string> = new Set()
+  conditional = false,
+  inside: Set<string> = new Set()
 ): RootField[] {
   const out: RootField[] = [];
   for (const sel of selectionSet.selections) {
+    const cond = conditional || isConditional(sel.directives);
     if (sel.kind === Kind.FIELD) {
-      out.push({ responseKey: sel.alias?.value ?? sel.name.value, fieldName: sel.name.value });
+      out.push({ responseKey: sel.alias?.value ?? sel.name.value, fieldName: sel.name.value, conditional: cond });
     } else if (sel.kind === Kind.INLINE_FRAGMENT) {
-      out.push(...rootFields(sel.selectionSet, fragments, seen));
+      out.push(...rootFields(sel.selectionSet, fragments, cond, inside));
     } else if (sel.kind === Kind.FRAGMENT_SPREAD) {
+      // A fragment may be spread more than once (with and without @skip), but not inside itself.
       const name = sel.name.value;
-      if (seen.has(name) || !fragments[name]) continue;
-      seen.add(name);
-      out.push(...rootFields(fragments[name].selectionSet, fragments, seen));
+      if (inside.has(name) || !fragments[name]) continue;
+      inside.add(name);
+      out.push(...rootFields(fragments[name].selectionSet, fragments, cond, inside));
+      inside.delete(name);
     }
   }
   return out;
+}
+
+/** The definition of a root field, including `__schema` and `__type`, which are not among the type's fields. */
+function rootFieldDef(root: GraphQLObjectType, fieldName: string): AnyField | undefined {
+  const def = root.getFields()[fieldName];
+  if (def) return def;
+  if (fieldName === SchemaMetaFieldDef.name) return SchemaMetaFieldDef as AnyField;
+  if (fieldName === TypeMetaFieldDef.name) return TypeMetaFieldDef as AnyField;
+  return undefined;
 }
 
 function validationMessage(errors: readonly { message: string }[]): string {
@@ -530,7 +564,7 @@ function prepareSuppliedOperations(schema: GraphQLSchema, text: string): Prepare
   for (const def of doc.definitions) {
     if (def.kind === Kind.FRAGMENT_DEFINITION) fragments[def.name.value] = def;
   }
-  const separated = separateOperations(stripExecutableDescriptions(doc));
+  const separated = separateOperations(documentForSending(doc));
   const prepared: PreparedOperation[] = [];
   for (const op of operations) {
     const name = op.name!.value;
@@ -583,27 +617,34 @@ function variableInputs(schema: GraphQLSchema, op: PreparedOperation): any[] {
     // A generated operation leaves an argument's default to the server; record it.
     const arg = args.get(name);
     const value = def.defaultValue ? literalValue(def.defaultValue, type) : arg ? defaultOf(arg) : undefined;
-    if (value !== undefined) input.DEFAULT = value;
+    if (value !== undefined && !hasUnsafeInteger(value)) input.DEFAULT = value;
     const desc = nodeDescription(def) ?? arg?.description;
     if (desc) input.DESC = desc;
     return { [name]: input };
   });
 }
 
-/** Fields of the operation's `data` object: one per root response key. */
+/**
+ * Fields of the operation's `data` object: one per root response key. A key
+ * is REQUIRED when its field is non-null and at least one selection of it is
+ * not under @skip or @include.
+ */
 function dataFields(root: GraphQLObjectType, op: PreparedOperation): any[] {
-  const defs = root.getFields();
+  const always = new Set(op.roots.filter((f) => !f.conditional).map((f) => f.responseKey));
   const fields: any[] = [];
   const seen = new Set<string>();
   for (const { responseKey, fieldName } of op.roots) {
     if (seen.has(responseKey)) continue;
     seen.add(responseKey);
     if (fieldName === '__typename') {
-      fields.push({ name: responseKey, TYPE: 'STRING', REQUIRED: true });
+      fields.push({ name: responseKey, TYPE: 'STRING', REQUIRED: always.has(responseKey) });
       continue;
     }
-    const def = defs[fieldName];
-    if (def) fields.push(describedField(responseKey, def.type, isNonNullType(def.type), def.description, def.deprecationReason != null));
+    const def = rootFieldDef(root, fieldName);
+    if (def) {
+      const required = isNonNullType(def.type) && always.has(responseKey);
+      fields.push(describedField(responseKey, def.type, required, def.description, def.deprecationReason != null));
+    }
   }
   return fields;
 }
@@ -611,7 +652,7 @@ function dataFields(root: GraphQLObjectType, op: PreparedOperation): any[] {
 /** Whether the operation's first root field returns a list or a connection (for the canonical ID's list/get). */
 function returnsList(root: GraphQLObjectType, op: PreparedOperation): boolean {
   const first = op.roots.find((f) => f.fieldName !== '__typename');
-  const def = first ? root.getFields()[first.fieldName] : undefined;
+  const def = first ? rootFieldDef(root, first.fieldName) : undefined;
   if (!def) return false;
   const type = isNonNullType(def.type) ? def.type.ofType : def.type;
   return isListType(type) || /Connection$/.test(getNamedType(type).name);
@@ -635,7 +676,7 @@ function buildMethod(op: PreparedOperation, ctx: MethodContext): any {
     ? [op.description]
     : op.generatedFrom
       ? [op.generatedFrom.description]
-      : op.roots.map((f) => root.getFields()[f.fieldName]?.description);
+      : op.roots.map((f) => rootFieldDef(root, f.fieldName)?.description);
   const desc = descriptions.filter(Boolean).join('\n\n');
   if (desc && desc !== method.SUMMARY) method.DESC = desc;
   if (op.generatedFrom?.deprecationReason != null) method.DEPRECATED = true;
@@ -756,7 +797,9 @@ function generateWrekenfile(schemaSource: string | object, options: GraphQLConve
       STRUCTS: structs,
     };
     filterStructsByUsage(wrekenfile);
-    return generateYamlString(wrekenfile);
+    const yaml = generateYamlString(wrekenfile, { keepNull: true });
+    assertDocumentsKept(yaml, byCanonicalId);
+    return yaml;
   } catch (err: any) {
     logError(err, { converter: CONVERTER });
     if (err.code && (err.code.startsWith('INVALID_') || err.code.startsWith('MISSING_'))) {
@@ -768,6 +811,19 @@ function generateWrekenfile(schemaSource: string | object, options: GraphQLConve
       { converter: CONVERTER },
       err
     );
+  }
+}
+
+/**
+ * YAML clean-up must not change what the runtime sends: every DOCUMENT reads
+ * back exactly as it was written.
+ */
+function assertDocumentsKept(yaml: string, methods: Record<string, any>): void {
+  const written: any = load(yaml);
+  for (const [id, method] of Object.entries(methods)) {
+    if (written?.METHODS?.[id]?.GRAPHQL?.DOCUMENT !== method.GRAPHQL.DOCUMENT) {
+      throw createConverterError(`The operation document of ${id} changed when written as YAML`, 'GENERATION_FAILED', { converter: CONVERTER });
+    }
   }
 }
 
