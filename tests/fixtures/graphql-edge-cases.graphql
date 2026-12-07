@@ -1,0 +1,123 @@
+# Edge cases the converter must handle. Not a real API.
+
+"""Root types with their own names."""
+schema {
+  query: RootQuery
+  mutation: RootMutation
+}
+
+scalar UUID @specifiedBy(url: "https://www.rfc-editor.org/rfc/rfc4122")
+
+directive @auth(role: String = "admin") on FIELD_DEFINITION
+
+interface Node {
+  id: ID!
+}
+
+"An interface that implements another."
+interface Entity implements Node {
+  id: ID!
+  createdAt: String
+}
+
+"""
+Field names that are GraphQL keywords: on, query, fragment, type.
+Descriptions with "quotes", colons: and émojis 🚀 must survive YAML.
+"""
+type Account implements Entity & Node {
+  id: ID!
+  createdAt: String
+  on: Boolean
+  query: String
+  fragment: String
+  type: String!
+  status: Status!
+  team: Team
+}
+
+type Team implements Node {
+  id: ID!
+  members(first: Int = 10): [Account!]!
+  "Only reachable with an argument."
+  member(id: ID!): Account
+}
+
+"Every field needs an argument, so a generated selection can only ask for __typename."
+type Locked {
+  secret(key: String!): String
+}
+
+"Same name as the converter's error struct."
+type GraphQL_Error {
+  code: String
+}
+
+"Same name as a generated data struct."
+type Me_Data {
+  note: String
+}
+
+union Single = Account
+union Mixed = Account | Team
+
+"Set exactly one field."
+input Filter @oneOf {
+  byId: ID
+  byName: String
+}
+
+input Range {
+  from: Int = 0
+  to: Int! = 100
+  "An Int literal for an ID list: coerced to [\"1\", \"2\"]"
+  ids: [ID!] = [1, 2]
+  "A single item for a list: coerced to [\"x\"]"
+  names: [String] = "x"
+  "A nested input: its own defaults are filled in"
+  window: Window = { size: 5 }
+  oldField: String @deprecated(reason: "unused")
+}
+
+input Window {
+  size: Int!
+  unit: Unit = DAYS
+}
+
+enum Unit {
+  DAYS
+  WEEKS
+}
+
+enum Status {
+  ACTIVE
+  INACTIVE @deprecated(reason: "gone")
+}
+
+type RootQuery {
+  node(id: ID!): Node
+  nodes(ids: [ID!]!): [Node]!
+  """
+  Tags on everything.
+  Second line: with a colon.
+  """
+  tags: [String!]!
+  status(s: Status = ACTIVE): Status
+  find(filter: Filter!, range: Range): Mixed
+  single: Single
+  account(id: UUID!): Account @deprecated(reason: "Use node")
+  "Hasura-style name."
+  users_aggregate(limit: Int = 5, ids: [ID] = 3, legacy: Boolean @deprecated(reason: "no-op")): Int
+  me: Account
+  locked: Locked
+  errorInfo: GraphQL_Error
+  meData: Me_Data
+  ping: String
+}
+
+type RootMutation {
+  "Same root field name as a query."
+  ping: String
+  insert_users_one(object: Range!): Account
+  deleteAccount(id: ID!): Boolean!
+  setStatus(id: ID!, status: Status! = ACTIVE): Account
+}

@@ -84,7 +84,7 @@ function createMiniWrekenfile(
   // EXECUTION section
   const execution = methodData.EXECUTION || {};
   miniData.EXECUTION = {
-    KIND: execution.KIND || (methodData.HTTP ? 'http' : (methodData.SDK ? 'sdk' : 'http')),
+    KIND: execution.KIND || (methodData.HTTP ? 'http' : (methodData.GRAPHQL ? 'graphql' : (methodData.SDK ? 'sdk' : 'http'))),
     MODE: execution.MODE || 'async',
     EXECUTION_LEVEL: 'standalone',
   };
@@ -112,6 +112,21 @@ function createMiniWrekenfile(
     if (signed) {
       miniData.HTTP.SIGNED = true;
     }
+  }
+
+  // GRAPHQL section (2.2.0): the operation document travels with the method,
+  // so the mini file stays execution-complete.
+  if (methodData.GRAPHQL) {
+    const gql = methodData.GRAPHQL;
+    miniData.GRAPHQL = {
+      ENDPOINT: gql.ENDPOINT,
+      OPERATION: gql.OPERATION,
+      OPERATION_NAME: gql.OPERATION_NAME,
+      DOCUMENT: gql.DOCUMENT,
+    };
+    if (gql.CONTENT_TYPE) miniData.GRAPHQL.CONTENT_TYPE = gql.CONTENT_TYPE;
+    if (gql.ACCEPT) miniData.GRAPHQL.ACCEPT = gql.ACCEPT;
+    if (gql.HEADERS) miniData.GRAPHQL.HEADERS = gql.HEADERS;
   }
 
   // SDK section (optional but include if present)
@@ -174,6 +189,10 @@ function createMiniWrekenfile(
         } else {
           cleanedInput.LOCATION = determineInputLocation(inputKey, methodData);
         }
+        // Keep the exact GraphQL type of a variable (custom scalars, nesting)
+        if (inputValue.GRAPHQL_TYPE) {
+          cleanedInput.GRAPHQL_TYPE = inputValue.GRAPHQL_TYPE;
+        }
         // Keep DESC if present
         if (inputValue.DESC) {
           cleanedInput.DESC = inputValue.DESC;
@@ -231,6 +250,8 @@ function createMiniWrekenfile(
   }
   if (methodData.HTTP?.ENDPOINT) {
     metadata.endpoint = methodData.HTTP.ENDPOINT;
+  } else if (methodData.GRAPHQL?.ENDPOINT) {
+    metadata.endpoint = methodData.GRAPHQL.ENDPOINT;
   }
   if (miniData.SDK?.INTERFACE?.NAME) {
     metadata.interface = miniData.SDK.INTERFACE.NAME;
@@ -244,6 +265,11 @@ function createMiniWrekenfile(
 
 // Helper function to determine input location from context
 function determineInputLocation(inputKey: string, methodData: any): string {
+  // Every input of a GraphQL method is an operation variable
+  if (methodData.GRAPHQL && !methodData.HTTP) {
+    return 'variable';
+  }
+
   // Check if it's a path parameter
   if (methodData.HTTP?.ENDPOINT) {
     const endpoint = methodData.HTTP.ENDPOINT;

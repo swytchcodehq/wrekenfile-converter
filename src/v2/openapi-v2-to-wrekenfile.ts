@@ -1,5 +1,5 @@
 // openapi-v2-swagger-to-wrekenfile-v2.ts
-// Converts OpenAPI v2 (Swagger) specifications to Wrekenfile v2.1.0 format
+// Converts OpenAPI v2 (Swagger) specifications to Wrekenfile v2.2.0 format
 
 
 import { load } from 'js-yaml';

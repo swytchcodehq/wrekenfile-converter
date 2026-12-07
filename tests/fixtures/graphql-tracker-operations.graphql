@@ -1,0 +1,42 @@
+fragment RepoFields on Repository {
+  id
+  name
+  stars
+}
+
+query GetRepository($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    ...RepoFields
+    owner {
+      login
+    }
+  }
+}
+
+query ListOpenIssues($first: Int = 25, $after: String) {
+  openIssues: issues(first: $first, after: $after, states: [OPEN]) {
+    nodes {
+      number
+      title
+    }
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+  }
+}
+
+mutation CreateIssue($input: CreateIssueInput!) {
+  createIssue(input: $input) {
+    issue {
+      id
+      number
+    }
+  }
+}
+
+subscription OnIssueCreated($repositoryId: ID!) {
+  issueCreated(repositoryId: $repositoryId) {
+    id
+  }
+}

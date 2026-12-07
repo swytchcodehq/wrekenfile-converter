@@ -36,8 +36,8 @@ describe('request signing: CoinSwitch', () => {
   const wf = convertFixture('coinswitch-v2.yaml');
   const methods = Object.entries<any>(wf.METHODS);
 
-  it('emits Wrekenfile 2.1.0 with the SIGNING recipe copied verbatim', () => {
-    expect(wf.VERSION).toBe('2.1.0');
+  it('emits Wrekenfile 2.2.0 with the SIGNING recipe copied verbatim', () => {
+    expect(wf.VERSION).toBe('2.2.0');
     const recipe = wf.SIGNING.CoinSwitchSignature;
     expect(recipe.version).toBe(1);
     expect(recipe.set.headers['X-AUTH-SIGNATURE']).toBe('{sig}');
@@ -542,7 +542,7 @@ describe('request signing: mini-Wrekenfiles', () => {
     const byId = Object.fromEntries(minis.map((m) => [m.metadata.canonicalId, yamlLoad(m.content) as any]));
     expect(byId['coinswitch.spot.order.create'].HTTP.SIGNED).toBe(true);
     expect(byId['coinswitch.time.get'].HTTP.SIGNED).toBeUndefined();
-    expect(byId['coinswitch.time.get'].VERSION).toBe('2.1.0');
+    expect(byId['coinswitch.time.get'].VERSION).toBe('2.2.0');
   });
 });
 

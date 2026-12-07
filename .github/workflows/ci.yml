@@ -22,3 +22,20 @@ jobs:
       - run: npm run lint
       - run: npm run build
       - run: npm test
+
+  # The package depends on graphql 16 (Node 20 support); the GraphQL converter
+  # must give the same result on graphql 17, which needs Node 22.
+  graphql-17:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm install --no-save graphql@^17
+      - run: node -e "const v = require('graphql').versionInfo; if (v.major !== 17) { console.error('graphql', v); process.exit(1); }"
+      - run: npm run lint
+      - run: npm run build
+      - run: npm test

@@ -59,6 +59,33 @@ export const EXECUTION_MODE_SYNC = 'sync';
 export const EXECUTION_MODE_ASYNC = 'async';
 
 /**
+ * Execution kinds (EXECUTION.KIND)
+ */
+export const EXECUTION_KIND_HTTP = 'http';
+export const EXECUTION_KIND_SDK = 'sdk';
+export const EXECUTION_KIND_HYBRID = 'hybrid';
+export const EXECUTION_KIND_GRAPHQL = 'graphql';
+export const EXECUTION_KINDS = [EXECUTION_KIND_HTTP, EXECUTION_KIND_SDK, EXECUTION_KIND_HYBRID, EXECUTION_KIND_GRAPHQL];
+
+/**
+ * GraphQL (Wrekenfile 2.2.0)
+ */
+/** INPUTS.LOCATION of a GraphQL variable. */
+export const LOCATION_VARIABLE = 'variable';
+/** Operation types a GRAPHQL block may run. Subscriptions are not supported yet. */
+export const GRAPHQL_OPERATION_TYPES = ['query', 'mutation'];
+/** GRAPHQL.ENDPOINT when no endpoint URL is given. */
+export const DEFAULT_GRAPHQL_ENDPOINT = '/graphql';
+/** How many levels of nested fields a generated operation selects. */
+export const DEFAULT_GRAPHQL_DEPTH = 2;
+/**
+ * Characters of field names a generated GraphQL selection may hold before it
+ * selects one level less. Each level multiplies a large schema's documents
+ * by about four (GitHub at depth 5: 30 MB of documents).
+ */
+export const MAX_GENERATED_SELECTION_LENGTH = 64 * 1024;
+
+/**
  * ASYNC section constants
  */
 export const ASYNC_RETURNS_RESULT = 'result';

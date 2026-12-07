@@ -17,8 +17,10 @@ export interface ConversionStats {
   structCount: number;
   /** Structs pruned by filterStructsByUsage (if tracked) */
   structsPruned: number;
-  /** Methods using each HTTP method */
+  /** Methods using each HTTP method (GraphQL methods are counted in graphqlOperationCounts) */
   httpMethodCounts: Record<string, number>;
+  /** GraphQL methods by operation type: query, mutation (Wrekenfile 2.2.0) */
+  graphqlOperationCounts?: Record<string, number>;
   /** Methods with auth headers, or signed (request_signature) */
   methodsWithAuth: number;
   /** Methods signed with a SIGNING recipe (Wrekenfile 2.1.0) */
@@ -53,14 +55,21 @@ export function computeConversionStats(
   let methodsSigned = 0;
   const looksSigned: string[] = [];
   const httpMethodCounts: Record<string, number> = {};
+  const graphqlOperationCounts: Record<string, number> = {};
   const hasSigning = !!wrekenfile.SIGNING && Object.keys(wrekenfile.SIGNING).length > 0;
 
   for (const [methodId, methodData] of Object.entries<any>(methods)) {
     methodCount++;
 
-    // HTTP method counts
-    const httpMethod = methodData.HTTP?.METHOD || 'UNKNOWN';
-    httpMethodCounts[httpMethod] = (httpMethodCounts[httpMethod] || 0) + 1;
+    // HTTP method counts, or GraphQL operation counts
+    const isGraphql = !!methodData.GRAPHQL && !methodData.HTTP;
+    const httpMethod = isGraphql ? '' : (methodData.HTTP?.METHOD || 'UNKNOWN');
+    if (isGraphql) {
+      const operation = methodData.GRAPHQL.OPERATION || 'unknown';
+      graphqlOperationCounts[operation] = (graphqlOperationCounts[operation] || 0) + 1;
+    } else {
+      httpMethodCounts[httpMethod] = (httpMethodCounts[httpMethod] || 0) + 1;
+    }
 
     // Returns analysis
     if (Array.isArray(methodData.RETURNS) && methodData.RETURNS.length > 0) {
@@ -80,7 +89,7 @@ export function computeConversionStats(
 
     // Auth (case-insensitive header match — Wrekenfile headers can be emitted
     // in any case by user-edited files or other converters)
-    const headers = methodData.HTTP?.HEADERS || {};
+    const headers = methodData.HTTP?.HEADERS || methodData.GRAPHQL?.HEADERS || {};
     const normalizedHeaderKeys = Object.keys(headers).map((k) => k.toLowerCase());
     const signed = Array.isArray(methodData.SECURITY) && methodData.SECURITY.some((req: any) =>
       Object.values<any>(req || {}).some((s) => s?.type === 'request_signature'));
@@ -136,6 +145,7 @@ export function computeConversionStats(
     structCount,
     structsPruned,
     httpMethodCounts,
+    graphqlOperationCounts,
     methodsWithAuth,
     methodsSigned,
     methodsWithInputs,
@@ -176,6 +186,12 @@ export function formatConversionStats(stats: ConversionStats): string {
     .join(', ');
   if (httpParts) {
     lines.push(`  HTTP methods: ${httpParts}`);
+  }
+  const graphqlParts = Object.entries(stats.graphqlOperationCounts || {})
+    .map(([operation, count]) => `${operation}: ${count}`)
+    .join(', ');
+  if (graphqlParts) {
+    lines.push(`  GraphQL operations: ${graphqlParts}`);
   }
 
   lines.push(`  With response types: ${stats.methodsWithReturns}/${stats.methodCount}`);

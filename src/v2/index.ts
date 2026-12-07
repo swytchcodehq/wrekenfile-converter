@@ -1,4 +1,4 @@
-// v2 entry point - Wrekenfile spec version 2.1.0
+// v2 entry point - Wrekenfile spec version 2.2.0
 
 // Export OpenAPI v3 converter
 export { generateWrekenfile, generateWrekenfileWithStats } from './openapi-to-wreken';
@@ -20,6 +20,15 @@ export {
   type PostmanConvertOptions,
 } from './postman-to-wrekenfile';
 
+// Export GraphQL converter (Wrekenfile 2.2.0 GRAPHQL methods)
+export {
+  generateWrekenfile as generateWrekenfileFromGraphQL,
+  generateWrekenfileWithStats as generateWrekenfileFromGraphQLWithStats,
+  loadGraphQLSchema,
+  type GraphQLConvertOptions,
+  type GraphQLAuth,
+} from './graphql-to-wrekenfile';
+
 // Export request-signing constants (Wrekenfile 2.1.0 SIGNING / request_signature)
 export { SIGNING_EXTENSION, REQUEST_SIGNATURE_TYPE, ROOT_RECIPE_NAME } from './utils/signing-utils';
 
@@ -29,6 +38,7 @@ export { generateMiniWrekenfiles, saveMiniWrekenfiles, MiniWrekenfile } from './
 // Export canonical ID utilities (deterministic method naming)
 export {
   computeCanonicalId,
+  computeGraphQLCanonicalId,
   resolveCanonicalIds,
   type MethodCanonicalInput,
 } from './utils/canonical-id';

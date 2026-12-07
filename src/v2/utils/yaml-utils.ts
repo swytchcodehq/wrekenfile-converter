@@ -31,15 +31,15 @@ export function cleanYaml(yamlString: string): string {
   let isFirstLine = true;
   
   for (const line of lines) {
-    const trimmed = line.trim();
-    
-    if (trimmed === YAML_DOCUMENT_SEPARATOR_START && !isFirstLine) {
+    // Only an unindented line is a separator: an indented one is the content
+    // of a multi-line string (a Markdown rule, a GraphQL block string).
+    if (line === YAML_DOCUMENT_SEPARATOR_START && !isFirstLine) {
       continue;
     }
-    if (trimmed === YAML_DOCUMENT_SEPARATOR_END) {
+    if (line === YAML_DOCUMENT_SEPARATOR_END) {
       continue;
     }
-    if (YAML_SEPARATOR_LINES.includes(trimmed)) {
+    if (YAML_SEPARATOR_LINES.includes(line)) {
       continue;
     }
     
@@ -110,22 +110,26 @@ export function removeTypeQuotes(yamlString: string): string {
 /**
  * Recursively removes undefined values from an object.
  * This prevents js-yaml from generating invalid YAML or unexpected output.
+ * Nulls are removed too, unless `keepNull` is set (a null default is a value).
  */
-export function removeUndefinedValues(obj: any): any {
-  if (obj === null || obj === undefined) {
+export function removeUndefinedValues(obj: any, keepNull = false): any {
+  if (obj === undefined || (obj === null && !keepNull)) {
     return undefined;
+  }
+  if (obj === null) {
+    return null;
   }
   
   if (Array.isArray(obj)) {
     return obj
-      .map(item => removeUndefinedValues(item))
+      .map(item => removeUndefinedValues(item, keepNull))
       .filter(item => item !== undefined);
   }
   
   if (typeof obj === 'object') {
     const cleaned: any = {};
     for (const [key, value] of Object.entries(obj)) {
-      const cleanedValue = removeUndefinedValues(value);
+      const cleanedValue = removeUndefinedValues(value, keepNull);
       if (cleanedValue !== undefined) {
         cleaned[key] = cleanedValue;
       }
@@ -147,9 +151,9 @@ export function removeUndefinedValues(obj: any): any {
  * 
  * This is the standard pipeline used by all converters.
  */
-export function generateYamlString(data: any): string {
+export function generateYamlString(data: any, options: { keepNull?: boolean } = {}): string {
   // Remove undefined values before dumping to YAML
-  const cleanedData = removeUndefinedValues(data);
+  const cleanedData = removeUndefinedValues(data, options.keepNull);
   
   // Dump to YAML string
   let yamlString = dump(cleanedData, YAML_DUMP_OPTIONS);

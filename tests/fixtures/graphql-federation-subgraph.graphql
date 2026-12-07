@@ -1,0 +1,41 @@
+# An Apollo Federation 2 subgraph as published by its service: federation
+# directives are used without being defined here, and Query is extended.
+extend schema
+  @link(url: "https://specs.apollo.dev/federation/v2.3", import: ["@key", "@shareable", "@external"])
+
+scalar _Any
+scalar link__Import
+
+type _Service {
+  sdl: String
+}
+
+union _Entity = Product | Review
+
+type Product @key(fields: "id") {
+  id: ID!
+  name: String @shareable
+  price: Float
+  reviews: [Review!]!
+}
+
+type Review @key(fields: "id") {
+  id: ID!
+  body: String!
+  rating: Int!
+  product: Product @external
+}
+
+type Query {
+  _service: _Service!
+  _entities(representations: [_Any!]!): [_Entity]!
+}
+
+extend type Query {
+  product(id: ID!): Product
+  topProducts(first: Int = 5): [Product!]!
+}
+
+type Mutation {
+  addReview(productId: ID!, body: String!, rating: Int!): Review
+}

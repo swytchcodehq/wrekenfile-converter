@@ -1,8 +1,16 @@
-# Wreken Specification v2.1.0
+# Wreken Specification v2.2.0
 
-> **Status:** Stable (HTTP + SDK Unified)
+> **Status:** Stable (HTTP + GraphQL + SDK Unified)
 > **Audience:** API teams, SDK authors, AI systems (LLMs), tooling platforms
 > **Goal:** Fully define how APIs and SDKs are **called**, **constructed**, and **executed** — without inference.
+
+### Changes in 2.2.0
+
+Additive; every valid 2.1.0 Wrekenfile is a valid 2.2.0 Wrekenfile.
+
+- A new `GRAPHQL` method block describes GraphQL APIs: each query or mutation is one method, and its block holds the operation document the runtime sends (see section 19).
+- `EXECUTION.KIND` has a new value, `graphql`. A runtime must refuse a method whose `KIND` it does not support, never run it as HTTP.
+- `INPUTS` has a new `LOCATION`, `variable`, for GraphQL variables, and an optional `GRAPHQL_TYPE` that keeps the variable's exact GraphQL type.
 
 ### Changes in 2.1.0
 
@@ -20,6 +28,7 @@ A **Wrekenfile** is an execution-first specification that describes *callable in
 
 It unifies:
 - HTTP APIs (transport-level execution)
+- GraphQL APIs (one endpoint, one method per query or mutation)
 - SDK methods (language-level execution)
 
 into **one authoritative contract** that is:
@@ -32,7 +41,7 @@ into **one authoritative contract** that is:
 ## 2. Core Design Principles
 
 1. **One method = one intent**
-2. **Multiple execution surfaces (HTTP, SDK)**
+2. **Multiple execution surfaces (HTTP, GraphQL, SDK)**
 3. **Client creation is explicit**
 4. **Descriptions are mandatory**
 5. **No implicit inference**
@@ -43,7 +52,7 @@ into **one authoritative contract** that is:
 ## 3. Top-Level Structure
 
 ```yaml
-VERSION: 2.1.0
+VERSION: 2.2.0
 
 CLIENTS:
 METHODS:
@@ -81,9 +90,9 @@ CLIENTS:
 
 ---
 
-## 5. METHODS (Unified HTTP + SDK)
+## 5. METHODS (Unified HTTP + GraphQL + SDK)
 
-Each method represents a **single logical capability**.
+Each method represents a **single logical capability**. A method that calls an API has one transport block: `HTTP` (section 7) or `GRAPHQL` (section 19), never both.
 
 ```yaml
 METHODS:
@@ -154,11 +163,14 @@ METHODS:
 
 ```yaml
 EXECUTION:
-  KIND: http | sdk | hybrid
+  KIND: http | sdk | hybrid | graphql
   MODE: sync | async | fire_and_forget
 ```
 
 Defines how and when execution occurs.
+
+- `graphql` (2.2.0) runs the method's `GRAPHQL` block, and a method with a `GRAPHQL` block must set it.
+- A runtime must refuse a method whose `KIND` it does not support. It must never fall back to HTTP.
 
 ---
 
@@ -199,7 +211,7 @@ If omitted, defaults to `json`.
   DESC: Maximum number of items to return
 ```
 
-### LOCATION (Required for HTTP)
+### LOCATION (Required for HTTP and GraphQL)
 
 | LOCATION | Meaning |
 |--------|--------|
@@ -207,6 +219,7 @@ If omitted, defaults to `json`.
 | query | Query string parameter |
 | body | HTTP request body |
 | header | HTTP header |
+| variable | GraphQL operation variable (`GRAPHQL` methods only, see section 19) |
 
 ---
 
@@ -219,6 +232,8 @@ RETURNS:
     STATUS: 200
     DESC: Returned user object
 ```
+
+For a `GRAPHQL` method, `RETURNTYPE` describes the response's `data` object (see section 19).
 
 ### Streaming Returns
 
@@ -237,7 +252,7 @@ ERRORS:
     WHEN: Resource does not exist
 ```
 
-Errors are descriptive, not executable.
+Errors are descriptive, not executable. For a `GRAPHQL` method, an entry with `STATUS: 200` describes the `errors` list a GraphQL response can carry with an HTTP 200.
 
 ---
 
@@ -449,7 +464,7 @@ If a method returns no value:
 
 - Full Wrekenfile = **authoritative source of truth**
 - Mini-Wrekenfile = **usage-focused projection**
-- Mini files must never redefine CLIENTS, STRUCTS, or HTTP details
+- Mini files must never redefine CLIENTS, STRUCTS, or HTTP or GRAPHQL details
 
 ---
 
@@ -465,7 +480,120 @@ Consumers of this spec **MUST**:
 
 ---
 
-## 19. License
+## 19. GRAPHQL Section
+
+A GraphQL API has one endpoint and many operations. Each query or mutation is one method, and its `GRAPHQL` block holds the complete operation document that the runtime sends.
+
+```yaml
+DEFAULTS:
+  w_base_url: https://api.github.com
+  bearer_token: Bearer <TOKEN>
+
+METHODS:
+  github.issue.get:
+    SUMMARY: Get Issue
+    DESC: Look up an issue in a repository.
+    GRAPHQL:
+      ENDPOINT: /graphql
+      OPERATION: query
+      OPERATION_NAME: GetIssue
+      DOCUMENT: |
+        query GetIssue($owner: String!, $repo: String!, $number: Int!) {
+          repository(owner: $owner, name: $repo) {
+            issue(number: $number) {
+              ...IssueFields
+            }
+          }
+        }
+
+        fragment IssueFields on Issue {
+          id
+          title
+          state
+        }
+      HEADERS:
+        Authorization: bearer_token   # a DEFAULTS key, as for HTTP
+      CONTENT_TYPE: application/json
+      ACCEPT: application/json
+    SECURITY:
+      - bearerAuth: {type: http, scheme: bearer}
+    EXECUTION:
+      KIND: graphql
+      MODE: sync
+    INPUTS:
+      - name: owner
+        TYPE: STRING
+        REQUIRED: true
+        LOCATION: variable
+        GRAPHQL_TYPE: String!
+      - name: repo
+        TYPE: STRING
+        REQUIRED: true
+        LOCATION: variable
+        GRAPHQL_TYPE: String!
+      - name: number
+        TYPE: INT
+        REQUIRED: true
+        LOCATION: variable
+        GRAPHQL_TYPE: Int!
+    RETURNS:
+      - RETURNTYPE: STRUCT(GetIssue_Data)
+        RETURNVAR: github_issue_get
+        STATUS: 200
+    ERRORS:
+      - TYPE: STRUCT(GraphQL_Error)
+        STATUS: 200
+        WHEN: The response has an errors list (data may be partial or null)
+```
+
+### 19.1 Fields
+
+| Field | Required | Meaning |
+|---|---|---|
+| `ENDPOINT` | yes | Path of the GraphQL endpoint, joined to `DEFAULTS.w_base_url` as an HTTP `ENDPOINT` is. |
+| `OPERATION` | yes | `query` or `mutation`. `subscription` is reserved for a later version and must be rejected. |
+| `OPERATION_NAME` | yes | The operation in `DOCUMENT` to run, sent as `operationName`. |
+| `DOCUMENT` | yes | The complete GraphQL document: the operation and every fragment it uses. It has no descriptions on operations, variables or fragments: servers on GraphQL implementations that predate them reject the document. |
+| `HEADERS` | no | Extra headers. Auth headers follow the rules in section 14: the value names a `DEFAULTS` key. |
+| `CONTENT_TYPE`, `ACCEPT` | no | `application/json` when omitted. |
+
+### 19.2 Rules
+
+1. A `GRAPHQL` method sets `EXECUTION.KIND: graphql` and has no `HTTP` block.
+2. Every variable the operation declares is an `INPUT` with `LOCATION: variable`, and every input of a `GRAPHQL` method is one of those variables. `REQUIRED` is true for a non-null variable without a default. `GRAPHQL_TYPE`, when present, is the variable's exact GraphQL type (`[ID!]!`, `DateTime`).
+3. The runtime sends one HTTP `POST` to `w_base_url` + `ENDPOINT` with the JSON body `{"query": DOCUMENT, "operationName": OPERATION_NAME, "variables": {...}}`. `variables` holds the caller's inputs, with `DEFAULT` values for the ones left out.
+4. The runtime sends `DOCUMENT` unchanged. Aliases, directives (`@include`, `@skip`) and fragments are part of it. It never builds a document by inserting values into `DOCUMENT`, and never sends a document for a method other than the method's own.
+5. `RETURNTYPE` describes the response's `data` object: one field per root field the operation selects, named by its alias when it has one. A root field is `REQUIRED` only when it is non-null and selected at least once without `@skip` or `@include`. Nested objects use the schema's `STRUCTS`: a response object holds only the fields `DOCUMENT` selects, under their aliases, and a `REQUIRED` field in it is non-null when it is selected.
+6. An HTTP 200 is not success by itself. The runtime tells apart:
+   - a transport error: a non-2xx HTTP status;
+   - an execution error: `errors` with no `data` (or `data: null`);
+   - a partial success: both `data` and `errors`;
+   - a success: `data` and no `errors`.
+
+   It keeps both `data` and `errors` in the result.
+7. A `query` may be retried under the runtime's retry policy. A `mutation` must not be retried automatically after a timeout or network error, because it may already have run.
+
+### 19.3 Types
+
+| GraphQL | `TYPE` | Notes |
+|---|---|---|
+| `ID`, `String` | `STRING` | |
+| `Int` | `INT` | |
+| `Float` | `FLOAT` | |
+| `Boolean` | `BOOL` | |
+| custom scalar | `ANY` | `FORMAT` names the scalar (e.g. `DateTime`). The value is passed through unchanged. |
+| enum | `STRING` | `ENUM` lists the values. |
+| `[T]` | `[]T` | |
+| `T!` | `T` | `REQUIRED: true` |
+| object, interface, input object | `STRUCT(Name)` | An interface's struct starts with a `__typename` field whose `ENUM` lists the types that implement it. |
+| `@oneOf` input object | `STRUCT(Name)` | Every field is optional, and exactly one must be set. Each field's `comment` says so. |
+| union | `STRUCT(Name)` | `_COMPOSITION: ONE_OF`, a `__typename` field, and one `variant_<Type>` field per member. |
+
+The GraphQL schema a Wrekenfile is converted from (SDL or an introspection result) is not part of the Wrekenfile. It stays with whoever supplied it, and is the reference for checking that each `DOCUMENT` is still valid when the API changes.
+
+---
+
+## 20. License
 
 MIT
 

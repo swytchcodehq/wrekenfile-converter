@@ -1,0 +1,122 @@
+"""
+A small issue tracker, covering the GraphQL features the converter has to handle:
+custom scalars, enums, interfaces, unions, input objects with defaults, lists,
+non-null types, connection-style pagination, deprecations and a subscription.
+"""
+scalar DateTime
+scalar JSON
+
+"An object with a global ID."
+interface Node {
+  id: ID!
+}
+
+enum IssueState {
+  OPEN
+  CLOSED
+}
+
+enum OrderDirection {
+  ASC
+  DESC
+}
+
+type User implements Node {
+  id: ID!
+  "Login name"
+  login: String!
+  name: String
+  avatarUrl(size: Int): String
+  repositories(first: Int, after: String): RepositoryConnection!
+}
+
+type Repository implements Node {
+  id: ID!
+  name: String!
+  description: String
+  stars: Int!
+  isPrivate: Boolean!
+  createdAt: DateTime!
+  metadata: JSON
+  owner: User!
+  topics: [String!]!
+  issues(first: Int, after: String, states: [IssueState!]): IssueConnection!
+  "Use `stars` instead."
+  stargazerCount: Int @deprecated(reason: "Use stars")
+}
+
+type Issue implements Node {
+  id: ID!
+  number: Int!
+  title: String!
+  body: String
+  state: IssueState!
+  author: User
+  repository: Repository!
+  labels: [String!]
+}
+
+type PageInfo {
+  hasNextPage: Boolean!
+  endCursor: String
+}
+
+type RepositoryConnection {
+  nodes: [Repository!]!
+  pageInfo: PageInfo!
+  totalCount: Int!
+}
+
+type IssueConnection {
+  nodes: [Issue!]!
+  pageInfo: PageInfo!
+  totalCount: Int!
+}
+
+union SearchResult = Repository | Issue | User
+
+input IssueOrder {
+  field: String!
+  direction: OrderDirection = ASC
+}
+
+input CreateIssueInput {
+  repositoryId: ID!
+  title: String!
+  body: String
+  labels: [String!]
+}
+
+type CreateIssuePayload {
+  issue: Issue
+  clientMutationId: String
+}
+
+type Query {
+  "Look up a repository by owner and name."
+  repository(owner: String!, name: String!): Repository
+  "The currently authenticated user."
+  viewer: User!
+  "Search repositories, issues and users."
+  search(query: String!, first: Int = 10): [SearchResult!]!
+  "Fetch any object by its global ID."
+  node(id: ID!): Node
+  "Issues across all repositories."
+  issues(first: Int = 20, after: String, orderBy: IssueOrder, states: [IssueState!]): IssueConnection!
+  serverTime: DateTime!
+}
+
+type Mutation {
+  "Create an issue in a repository."
+  createIssue(input: CreateIssueInput!): CreateIssuePayload
+  "Close an issue."
+  closeIssue(issueId: ID!): Issue
+  "Star a repository."
+  addStar(starrableId: ID!): Repository
+  "Merge everything. Deprecated."
+  mergeAll: Boolean @deprecated(reason: "Unsafe")
+}
+
+type Subscription {
+  issueCreated(repositoryId: ID!): Issue!
+}
