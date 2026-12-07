@@ -78,6 +78,12 @@ export const GRAPHQL_OPERATION_TYPES = ['query', 'mutation'];
 export const DEFAULT_GRAPHQL_ENDPOINT = '/graphql';
 /** How many levels of nested fields a generated operation selects. */
 export const DEFAULT_GRAPHQL_DEPTH = 2;
+/**
+ * Characters of field names a generated GraphQL selection may hold before it
+ * selects one level less. Each level multiplies a large schema's documents
+ * by about four (GitHub at depth 5: 30 MB of documents).
+ */
+export const MAX_GENERATED_SELECTION_LENGTH = 64 * 1024;
 
 /**
  * ASYNC section constants

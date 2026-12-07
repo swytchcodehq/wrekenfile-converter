@@ -271,6 +271,8 @@ function singularizeNoun(word: string): string {
   const lower = word.toLowerCase();
   if (IRREGULAR_SINGULAR[lower]) return IRREGULAR_SINGULAR[lower];
   if (lower.endsWith('ses') && !/(sses|tuses|iases)$/.test(lower)) return lower.slice(0, -1);
+  // Singular words that end in s: status, campus, analysis, basis.
+  if (/(us|is)$/.test(lower)) return lower;
   return singularize(lower);
 }
 

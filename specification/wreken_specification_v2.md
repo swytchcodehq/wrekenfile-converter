@@ -553,7 +553,7 @@ METHODS:
 | `ENDPOINT` | yes | Path of the GraphQL endpoint, joined to `DEFAULTS.w_base_url` as an HTTP `ENDPOINT` is. |
 | `OPERATION` | yes | `query` or `mutation`. `subscription` is reserved for a later version and must be rejected. |
 | `OPERATION_NAME` | yes | The operation in `DOCUMENT` to run, sent as `operationName`. |
-| `DOCUMENT` | yes | The complete GraphQL document: the operation and every fragment it uses. |
+| `DOCUMENT` | yes | The complete GraphQL document: the operation and every fragment it uses. It has no descriptions on operations, variables or fragments: servers on GraphQL implementations that predate them reject the document. |
 | `HEADERS` | no | Extra headers. Auth headers follow the rules in section 14: the value names a `DEFAULTS` key. |
 | `CONTENT_TYPE`, `ACCEPT` | no | `application/json` when omitted. |
 
@@ -586,6 +586,7 @@ METHODS:
 | `[T]` | `[]T` | |
 | `T!` | `T` | `REQUIRED: true` |
 | object, interface, input object | `STRUCT(Name)` | An interface's struct starts with a `__typename` field whose `ENUM` lists the types that implement it. |
+| `@oneOf` input object | `STRUCT(Name)` | Every field is optional, and exactly one must be set. Each field's `comment` says so. |
 | union | `STRUCT(Name)` | `_COMPOSITION: ONE_OF`, a `__typename` field, and one `variant_<Type>` field per member. |
 
 The GraphQL schema a Wrekenfile is converted from (SDL or an introspection result) is not part of the Wrekenfile. It stays with whoever supplied it, and is the reference for checking that each `DOCUMENT` is still valid when the API changes.

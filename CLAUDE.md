@@ -14,6 +14,7 @@ Convert OpenAPI, Postman and GraphQL specs into Wrekenfiles, with chunking for v
 - Multiple export paths (v1, v2, validator, mini-generator) — changes may affect any consumer
 - Specification files in `specification/` define the Wrekenfile format; bump `WREKENFILE_V2_VERSION` in `src/versions.ts` with them
 - The GraphQL converter only reads a supplied schema (SDL or introspection JSON); it never calls an endpoint
+- The GraphQL converter must give the same output on graphql 16 (the dependency) and 17 (CI job `graphql-17`): read defaults and literals through `src/v2/utils/graphql-utils.ts`
 
 ## Development
 ```bash

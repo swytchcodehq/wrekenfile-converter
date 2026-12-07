@@ -118,11 +118,16 @@ describe('GraphQL to Wrekenfile: generated operations', () => {
     expect(input(create, 'input')).toMatchObject({ TYPE: 'STRUCT(CreateIssueInput)', REQUIRED: true });
   });
 
-  it('aliases union fields whose types conflict, so the document stays valid', () => {
+  it('leaves out a union field whose type conflicts with an earlier member, so the document stays valid', () => {
     const doc = methods['tracker.search.list'].GRAPHQL.DOCUMENT;
     expect(doc).toContain('... on Repository');
     expect(doc).toContain('... on User');
-    expect(doc).toContain('userName: name');
+    // Repository.name is String!, User.name is String: User's is left out, not aliased,
+    // so every response key is a field of the member's STRUCT.
+    const userPart = doc.slice(doc.indexOf('... on User'));
+    expect(userPart).not.toMatch(/\bname\b/);
+    expect(userPart).toContain('login');
+    expect(doc).not.toMatch(/\w+: name/);
   });
 
   it('leaves out deprecated fields and connection fields that need arguments', () => {
